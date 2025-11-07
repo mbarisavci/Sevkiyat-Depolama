@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<title>Günlük Veri Takip</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f4f6f8; padding: 40px; }
+  h2, h3 { color: #333; }
+  label { margin-top: 10px; display: block; font-weight: bold; }
+  input, button { padding: 10px; border-radius: 5px; border: 1px solid #ccc; margin-top: 5px; width: 100%; box-sizing: border-box; font-size: 14px; }
+  button { background: #007BFF; color: white; border: none; cursor: pointer; transition: 0.2s; }
+  button:hover { background: #0056b3; }
+  .delete-btn { background: #dc3545; }
+  .delete-btn:hover { background: #b02a37; }
+  table { border-collapse: collapse; margin-top: 20px; width: 100%; background: white; border-radius: 5px; overflow: hidden; }
+  th, td { border: 1px solid #ddd; padding: 10px; text-align: left; }
+  th { background-color: #007BFF; color: white; }
+  .input-group { display: flex; gap: 10px; margin-bottom: 10px; }
+  .input-group input { flex: 1; }
+  #chartContainer { background: white; padding: 20px; border-radius: 10px; margin-top: 20px; box-shadow: 0 0 10px rgba(0,0,0,0.1); }
+</style>
+</head>
+<body>
+
+<h2>Günlük Veri Takip</h2>
+
+<div class="input-group">
+  <input type="text" id="dataInput" placeholder="Veri girin...">
+  <input type="number" id="amountInput" placeholder="Adet" value="1" min="1">
+</div>
+<button onclick="addData()">Ekle</button>
+<button class="delete-btn" onclick="clearData()">Tüm Verileri Temizle</button>
+
+<h3>Miktar Ekranı</h3>
+<div id="amountScreen"></div>
+
+<div id="chartContainer">
+  <h3>Günlük Veri Grafiği</h3>
+  <canvas id="dailyChart"></canvas>
+</div>
+
+<h3>Excel'e Aktar</h3>
+<label>Başlangıç Tarihi:</label>
+<input type="date" id="startDate">
+<label>Bitiş Tarihi:</label>
+<input type="date" id="endDate">
+<button onclick="exportExcel()">Excel'e Aktar</button>
+
+<script>
+let dataStore = JSON.parse(localStorage.getItem('dailyData')) || {};
+let chart;
+
+function addData() {
+  const input = document.getElementById('dataInput').value.trim();
+  const amount = parseInt(document.getElementById('amountInput').value);
+  if(!input) return alert('Lütfen veri girin.');
+  if(isNaN(amount) || amount < 1) return alert('Geçerli bir adet girin.');
+
+  const today = new Date().toISOString().split('T')[0];
+  if(!dataStore[today]) dataStore[today] = {};
+  if(!dataStore[today][input]) dataStore[today][input] = 0;
+  dataStore[today][input] += amount;
+
+  localStorage.setItem('dailyData', JSON.stringify(dataStore));
+  updateAmountScreen();
+  updateChart();
+
+  document.getElementById('dataInput').value = '';
+  document.getElementById('amountInput').value = 1;
+  document.getElementById('dataInput').focus();
+}
+
+function updateAmountScreen() {
+  const today = new Date().toISOString().split('T')[0];
+  const screen = document.getElementById('amountScreen');
+  screen.innerHTML = '';
+  if(!dataStore[today]) return;
+
+  const table = document.createElement('table');
+  const header = table.insertRow();
+  header.insertCell().innerText = 'Veri';
+  header.insertCell().innerText = 'Miktar';
+
+  for(const key in dataStore[today]) {
+    const row = table.insertRow();
+    row.insertCell().innerText = key;
+    row.insertCell().innerText = dataStore[today][key];
+  }
+  screen.appendChild(table);
+}
+
+function exportExcel() {
+  const start = document.getElementById('startDate').value;
+  const end = document.getElementById('endDate').value;
+  if(!start || !end) return alert('Lütfen tarih aralığını seçin.');
+
+  const filteredData = {};
+  for(const date in dataStore) {
+    if(date >= start && date <= end) filteredData[date] = dataStore[date];
+  }
+
+  const pivot = {};
+  for(const date in filteredData) {
+    for(const key in filteredData[date]) {
+      if(!pivot[key]) pivot[key] = {};
+      pivot[key][date] = filteredData[date][key];
+    }
+  }
+
+  const wsData = [];
+  const allDates = Object.keys(filteredData).sort();
+  wsData.push(['Veri', ...allDates]);
+
+  for(const key in pivot) {
+    const row = [key];
+    for(const date of allDates) row.push(pivot[key][date] || 0);
+    wsData.push(row);
+  }
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(wsData);
+  XLSX.utils.book_append_sheet(wb, ws, 'PivotTablo');
+  XLSX.writeFile(wb, 'veri_pivot.xlsx');
+}
+
+function clearData() {
+  if(confirm('Tüm geçmiş veriler silinecek. Emin misiniz?')) {
+    localStorage.removeItem('dailyData');
+    dataStore = {};
+    updateAmountScreen();
+    updateChart();
+  }
+}
+
+function updateChart() {
+  const today = new Date().toISOString().split('T')[0];
+  const labels = [];
+  const values = [];
+  if(dataStore[today]) {
+    for(const key in dataStore[today]) {
+      labels.push(key);
+      values.push(dataStore[today][key]);
+    }
+  }
+
+  if(chart) chart.destroy();
+
+  const ctx = document.getElementById('dailyChart').getContext('2d');
+  chart = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: labels,
+      datasets: [{
+        label: 'Miktar',
+        data: values,
+        backgroundColor: 'rgba(0,123,255,0.6)',
+        borderColor: 'rgba(0,123,255,1)',
+        borderWidth: 1
+      }]
+    },
+    options: {
+      responsive: true,
+      plugins: {
+        legend: { display: false },
+        title: { display: true, text: 'Bugünkü Veriler' }
+      },
+      scales: {
+        y: { beginAtZero: true, precision:0 }
+      }
+    }
+  });
+}
+
+// Enter tuşu davranışı
+document.getElementById('dataInput').addEventListener('keypress', e => {
+  if(e.key === 'Enter') { e.preventDefault(); document.getElementById('amountInput').focus(); }
+});
+document.getElementById('amountInput').addEventListener('keypress', e => {
+  if(e.key === 'Enter') { e.preventDefault(); addData(); }
+});
+
+updateAmountScreen();
+updateChart();
+</script>
+
+</body>
+</html>
